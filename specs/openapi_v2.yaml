@@ -1,0 +1,115 @@
+openapi: "3.0.3"
+info:
+  title: User Service API
+  version: "2.0.0"
+
+paths:
+  /users:
+    get:
+      summary: Get all users
+      operationId: get_users
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: role          # NON-BREAKING: new optional parameter
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+    post:
+      summary: Create user
+      operationId: create_user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+      responses:
+        "201":
+          description: Created
+
+  /users/{user_id}:
+    get:
+      summary: Get user by ID
+      operationId: get_user_by_id
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: User found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          description: Not found
+    delete:                   # NON-BREAKING: new method on existing path
+      summary: Delete user
+      operationId: delete_user
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /products:                  # NON-BREAKING: entirely new path
+    get:
+      summary: Get all products
+      operationId: get_products
+      responses:
+        "200":
+          description: List of products
+
+  # /orders removed           # BREAKING: endpoint deleted
+
+components:
+  schemas:
+    User:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - role              # BREAKING: new required field
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+        role:               # NON-BREAKING as property, BREAKING as required
+          type: string
+          default: "user"
+
+    UserCreate:
+      type: object
+      required:
+        - name
+        - email
+      properties:
+        name:
+          type: string
+        email:
+          type: string

@@ -1,0 +1,182 @@
+"""
+A module for generating a mock service based on the OpenAPI specification.
+
+Generates a FastAPI service with stubs for each endpoint,
+leaving specially marked areas for user logic.
+"""
+
+from __future__ import annotations
+import yaml
+from pathlib import Path
+
+# HTTP method → FastAPI decorator
+METHOD_TO_DECORATOR = {
+    "get":     "app.get",
+    "post":    "app.post",
+    "put":     "app.put",
+    "patch":   "app.patch",
+    "delete":  "app.delete",
+    "head":    "app.head",
+    "options": "app.options",
+}
+
+# HTTP method → status
+DEFAULT_STATUS = {
+    "get":    200,
+    "post":   201,
+    "put":    200,
+    "patch":  200,
+    "delete": 204,
+    "head":   200,
+    "options":200,
+}
+
+HTTP_METHODS = set(METHOD_TO_DECORATOR.keys())
+
+
+def _path_to_func_name(path: str, method: str) -> str:
+    """
+    Transforms a path and method into a Python function name.
+    Example: /users/{user_id} GET → get_users_user_id
+    """
+    clean = path.replace("{", "").replace("}", "")
+    parts = [p for p in clean.split("/") if p]
+    name  = "_".join(parts) if parts else "root"
+    return f"{method.lower()}_{name}"
+
+
+def _generate_mock_response(operation: dict, method: str) -> str:
+    """
+    Generates a mock response based on the endpoint description.
+    Returns an empty response for DELETE, and a dictionary for others.
+    """
+    status = DEFAULT_STATUS.get(method, 200)
+
+    if status == 204:
+        return "    return Response(status_code=204)"
+
+    # trying to pull the example out of spec
+    responses = operation.get("responses", {})
+    ok_resp   = responses.get("200") or responses.get("201") or {}
+    content   = ok_resp.get("content", {})
+    json_resp = content.get("application/json", {})
+    example   = json_resp.get("example")
+
+    if example:
+        return f"    return {repr(example)}"
+
+#TODO customizable returns + stateful
+    schema = json_resp.get("schema", {})
+    if schema.get("type") == "array":
+        return '    return []'
+
+    return '    return {"message": "mock response", "status": "ok"}'
+
+
+def generate_mock_service(spec: dict, output_path: str) -> None:
+    """
+    Generates a FastAPI mock service file based on an OpenAPI specification.
+    Creates a dedicated handler function for each endpoint.
+
+    Zones between # USER_LOGIC_START / # USER_LOGIC_END markers
+    are protected from being overwritten during later updates.
+    """
+    title   = spec.get("info", {}).get("title", "Mock Service")
+    version = spec.get("info", {}).get("version", "1.0.0")
+    paths   = spec.get("paths", {})
+
+    lines: list[str] = []
+
+    # ── File title ──
+    lines += [
+        '"""',
+        f"Mock Service: {title}",
+        f"Specification Version: {version}",
+        "",
+        "WARNING: This file is partially auto-generated.",
+        "Do not modify code outside the USER_LOGIC_START/USER_LOGIC_END zones —",
+        "they will be overwritten during the next update.",
+        '"""',
+        "",
+        "from fastapi import FastAPI, HTTPException, Response",
+        "from typing import Any",
+        "",
+        "app = FastAPI(",
+        f'    title="{title}",',
+        f'    version="{version}",',
+        ")",
+        "",
+        "",
+    ]
+
+
+    # ── Endpoint Handlers ──
+    for path, path_item in paths.items():
+        for method, operation in path_item.items():
+            if method not in HTTP_METHODS:
+                continue
+
+            func_name  = _path_to_func_name(path, method)
+            decorator  = METHOD_TO_DECORATOR[method]
+            status     = DEFAULT_STATUS.get(method, 200)
+            summary    = operation.get("summary", "")
+            mock_resp  = _generate_mock_response(operation, method)
+
+            # function parameters from path parameters
+            path_params = [
+                p for p in (operation.get("parameters") or [])
+                if p.get("in") == "path"
+            ]
+            py_params = ", ".join(
+                f"{p['name']}: {_openapi_type_to_python(p)}"
+                for p in path_params
+            )
+            if py_params:
+                py_params = ", " + py_params
+
+            return_type = "Response" if status == 204 else "Any"
+
+            lines += [
+                f'@{decorator}("{path}", status_code={status})',
+                f"async def {func_name}({py_params.lstrip(', ')}) -> {return_type}:",
+                f'    """',
+                f'    {summary or path + " " + method.upper()}',
+                f'    Auto-generated from the OpenAPI specification.',
+                f'    """',
+                f"    # USER_LOGIC_START:{func_name}",
+                f"    # Custom request handling logic can be implemented here.",
+                f"    # This block will NOT be overwritten when the specification updates.",
+                f"    # USER_LOGIC_END:{func_name}",
+                f"",
+                mock_resp,
+                "",
+                "",
+            ]
+
+    # ── Entry point ──
+    lines += [
+        'if __name__ == "__main__":',
+        "    import uvicorn",
+        '    uvicorn.run("mock_service:app", host="0.0.0.0", port=8000, reload=True)',
+        "",
+    ]
+
+    Path(output_path).write_text("\n".join(lines), encoding="utf-8")
+    print(f"[GENERATOR] Mock service generated: {output_path}")
+    print(f"[GENERATOR] Number of endpoints: {_count_endpoints(paths)}")
+
+
+def _count_endpoints(paths: dict) -> int:
+    return sum(
+        1 for p in paths.values()
+        for m in p if m in HTTP_METHODS
+    )
+
+
+def _openapi_type_to_python(param: dict) -> str:
+    """Converts the OpenAPI parameter type to a Python annotation."""
+    schema = param.get("schema", {})
+    t = schema.get("type", "str")
+    mapping = {"integer": "int", "number": "float",
+               "boolean": "bool", "string": "str"}
+    return mapping.get(t, "str")
