@@ -9,6 +9,11 @@ from __future__ import annotations
 import yaml
 from pathlib import Path
 
+DEFAULT_USER_LOGIC_COMMENTS = [
+    "# Custom request handling logic can be implemented here.",
+    "# This block will NOT be overwritten when the specification updates."
+]
+
 # HTTP method → FastAPI decorator
 METHOD_TO_DECORATOR = {
     "get":     "app.get",
@@ -39,7 +44,8 @@ def _path_to_func_name(path: str, method: str) -> str:
     Transforms a path and method into a Python function name.
     Example: /users/{user_id} GET → get_users_user_id
     """
-    clean = path.replace("{", "").replace("}", "")
+    clean = path.replace("{", "by_").replace("}", "")
+    clean = clean.replace("-", "_")
     parts = [p for p in clean.split("/") if p]
     name  = "_".join(parts) if parts else "root"
     return f"{method.lower()}_{name}"
@@ -120,17 +126,23 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
             decorator  = METHOD_TO_DECORATOR[method]
             status     = DEFAULT_STATUS.get(method, 200)
             summary    = operation.get("summary", "")
+            safe_summary = summary.replace('"""', r'\"\"\"').replace('\\', r'\\')
             mock_resp  = _generate_mock_response(operation, method)
 
             # function parameters from path parameters
-            path_params = [
-                p for p in (operation.get("parameters") or [])
-                if p.get("in") == "path"
-            ]
-            py_params = ", ".join(
-                f"{p['name']}: {_openapi_type_to_python(p)}"
-                for p in path_params
-            )
+            raw_params = operation.get("parameters", [])
+            py_params_list = []
+
+            # TODO: check resolusion
+            for p in raw_params:
+                if "$ref" in p:
+                    ref_name = p["$ref"].split("/")[-1]
+                    py_params_list.append(f"{ref_name}: Any")
+                elif p.get("in") == "path":
+                    # standard param
+                    py_params_list.append(f"{p['name']}: {_openapi_type_to_python(p)}")
+
+            py_params = ", ".join(py_params_list)
             if py_params:
                 py_params = ", " + py_params
 
@@ -140,12 +152,12 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
                 f'@{decorator}("{path}", status_code={status})',
                 f"async def {func_name}({py_params.lstrip(', ')}) -> {return_type}:",
                 f'    """',
-                f'    {summary or path + " " + method.upper()}',
+                f'    {safe_summary or path + " " + method.upper()}',
                 f'    Auto-generated from the OpenAPI specification.',
                 f'    """',
                 f"    # USER_LOGIC_START:{func_name}",
-                f"    # Custom request handling logic can be implemented here.",
-                f"    # This block will NOT be overwritten when the specification updates.",
+                f"    {DEFAULT_USER_LOGIC_COMMENTS[0]}",
+                f"    {DEFAULT_USER_LOGIC_COMMENTS[1]}",
                 f"    # USER_LOGIC_END:{func_name}",
                 f"",
                 mock_resp,
@@ -157,10 +169,11 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
     lines += [
         'if __name__ == "__main__":',
         "    import uvicorn",
-        '    uvicorn.run("mock_service:app", host="0.0.0.0", port=8000, reload=True)',
+        '    uvicorn.run("mock_service:app", host="127.0.0.1", port=8000, reload=True)',
         "",
     ]
 
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     Path(output_path).write_text("\n".join(lines), encoding="utf-8")
     print(f"[GENERATOR] Mock service generated: {output_path}")
     print(f"[GENERATOR] Number of endpoints: {_count_endpoints(paths)}")

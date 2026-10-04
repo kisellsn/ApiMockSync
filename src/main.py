@@ -25,9 +25,8 @@ def cmd_diff(args) -> None:
 
 
 def cmd_generate(args) -> None:
-    """Generate a mock service from scratch."""
     spec = load_spec(args.spec)
-    generate_mock_service(spec, OUTPUT_FILE)
+    generate_mock_service(spec, args.out)
 
 
 def cmd_update(args) -> None:
@@ -45,9 +44,10 @@ def cmd_update(args) -> None:
     print_report(changes)
 
     print("\n[MAIN] Step 2: Incrementally updating mock service...")
-    update_mock_service(OUTPUT_FILE, changes, v2)
+    update_mock_service(args.out, changes, v2)
 
-    print("\n[MAIN] Update complete! Check the file:", OUTPUT_FILE)
+    print("\n[MAIN] Update complete! Check the output file")
+
 
 
 def main() -> None:
@@ -64,11 +64,13 @@ def main() -> None:
     # generate
     p_gen = subparsers.add_parser("generate", help="Generate a mock service")
     p_gen.add_argument("--spec", required=True, help="Path to OpenAPI specification")
+    p_gen.add_argument("--out", default=OUTPUT_FILE, help="Output file path")
 
     # update
     p_upd = subparsers.add_parser("update", help="Incrementally update the mock service")
     p_upd.add_argument("--old", required=True, help="Previous specification version")
     p_upd.add_argument("--new", required=True, help="New specification version")
+    p_upd.add_argument("--out", default=OUTPUT_FILE, help="Output file path")
 
     args = parser.parse_args()
 

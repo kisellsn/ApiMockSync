@@ -26,11 +26,18 @@ class Operation(Enum):
     MODIFY = "MODIFY"
 
 
+class ChangeTarget(Enum):
+    ENDPOINT = "ENDPOINT"
+    PARAMETER = "PARAMETER"
+    SCHEMA = "SCHEMA"
+
+
 @dataclass
 class ApiChange:
     """An atomic change between spec versions."""
     kind:        ChangeKind
     operation:   Operation
+    target:      ChangeTarget
     path:        str
     method:      str
     description: str
@@ -84,6 +91,7 @@ def diff_parameters(
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING,
                 operation=Operation.REMOVE,
+                target=ChangeTarget.PARAMETER,
                 path=path,
                 method=method,
                 description=f"Parameter '{name}' deleted",
@@ -96,6 +104,7 @@ def diff_parameters(
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING if required else ChangeKind.NON_BREAKING,
                 operation=Operation.MODIFY,   # parameter = change (not a new endpoint)
+                target=ChangeTarget.PARAMETER,
                 path=path,
                 method=method,
                 description=(
@@ -122,6 +131,7 @@ def diff_parameters(
             changes.append(ApiChange(
                 kind=kind,
                 operation=Operation.MODIFY,
+                target=ChangeTarget.PARAMETER,
                 path=path,
                 method=method,
                 description=(
@@ -137,6 +147,7 @@ def diff_parameters(
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING,
                 operation=Operation.MODIFY,
+                target=ChangeTarget.PARAMETER,
                 path=path,
                 method=method,
                 description=(
@@ -165,6 +176,7 @@ def diff_schemas(
             changes.append(ApiChange(
                 kind=ChangeKind.NON_BREAKING,
                 operation=Operation.ADD,
+                target=ChangeTarget.SCHEMA,
                 path=f"#/components/schemas/{schema_name}",
                 method="SCHEMA",
                 description=f"Schema '{schema_name}' added",
@@ -181,6 +193,7 @@ def diff_schemas(
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING,
                 operation=Operation.ADD,
+                target=ChangeTarget.SCHEMA,
                 path=f"#/components/schemas/{schema_name}",
                 method="SCHEMA",
                 description=(
@@ -195,6 +208,7 @@ def diff_schemas(
                 changes.append(ApiChange(
                     kind=ChangeKind.BREAKING,
                     operation=Operation.REMOVE,
+                    target=ChangeTarget.SCHEMA,
                     path=f"#/components/schemas/{schema_name}",
                     method="SCHEMA",
                     description=(
@@ -209,6 +223,7 @@ def diff_schemas(
                 changes.append(ApiChange(
                     kind=ChangeKind.NON_BREAKING,
                     operation=Operation.ADD,
+                    target=ChangeTarget.SCHEMA,
                     path=f"#/components/schemas/{schema_name}",
                     method="SCHEMA",
                     description=(
@@ -223,6 +238,7 @@ def diff_schemas(
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING,
                 operation=Operation.REMOVE,
+                target=ChangeTarget.SCHEMA,
                 path=f"#/components/schemas/{schema_name}",
                 method="SCHEMA",
                 description=f"Schema '{schema_name}' has been deleted.",
@@ -251,6 +267,7 @@ def diff_paths(
                     changes.append(ApiChange(
                         kind=ChangeKind.BREAKING,
                         operation=Operation.REMOVE,
+                        target=ChangeTarget.ENDPOINT,
                         path=path,
                         method=method.upper(),
                         description="Endpoint deleted",
@@ -271,6 +288,7 @@ def diff_paths(
                 changes.append(ApiChange(
                     kind=ChangeKind.NON_BREAKING,
                     operation=Operation.ADD,
+                    target=ChangeTarget.ENDPOINT,
                     path=path,
                     method=method.upper(),
                     description=(
