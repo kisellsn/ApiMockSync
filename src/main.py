@@ -43,10 +43,11 @@ def cmd_update(args) -> None:
     changes = analyze(v1, v2)
     print_report(changes)
 
-    print("\n[MAIN] Step 2: Incrementally updating mock service...")
-    update_mock_service(args.out, changes, v2)
+    print(f"\n[MAIN] Step 2: Incrementally updating mock service{' (DRY RUN)' if args.dry_run else ''}...")
+    update_mock_service(args.out, changes, v2, dry_run=args.dry_run)
 
-    print("\n[MAIN] Update complete! Check the output file")
+    if not args.dry_run:
+        print("\n[MAIN] Update complete! Check the output file:", args.out)
 
 
 
@@ -71,6 +72,7 @@ def main() -> None:
     p_upd.add_argument("--old", required=True, help="Previous specification version")
     p_upd.add_argument("--new", required=True, help="New specification version")
     p_upd.add_argument("--out", default=OUTPUT_FILE, help="Output file path")
+    p_upd.add_argument("--dry-run", action="store_true", help="Preview changes without saving")
 
     args = parser.parse_args()
 

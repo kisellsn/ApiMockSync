@@ -8,7 +8,11 @@ Uses the LibCST lib for precise code modification:
 """
 
 from __future__ import annotations
+
+import ast
 import re
+import shutil
+
 import libcst as cst
 from pathlib import Path
 from src.diff_analyzer import ApiChange, Operation, ChangeTarget
@@ -149,8 +153,9 @@ def _build_new_handler(
             f"    # USER_LOGIC_END:{func_name}"
         )
     return_type = "Response" if status == 204 else "Any"
+    safe_path = path.replace('"', r'\"')
     return (
-        f'\n@{decorator}("{path}", status_code={status})\n'
+        f'\n@{decorator}("{safe_path}", status_code={status})\n'
         f"async def {func_name}({py_params}) -> {return_type}:\n"
         f'    """{safe_summary or path + " " + method.upper()}"""\n'
         f"{logic_block}\n\n"
@@ -166,6 +171,7 @@ def update_mock_service(
     service_path: str,
     changes: list[ApiChange],
     spec_v2: dict,
+    dry_run: bool = False,
 ) -> None:
     """
     Performs an incremental update of the mock service:
@@ -248,13 +254,38 @@ def update_mock_service(
     if orphan_logic_blocks:
         source += "\n\n# --- SAVED ORPHANED LOGIC ---\n" + "\n\n".join(orphan_logic_blocks) + "\n"
 
-    # ── 5. Saving ──
     new_version = spec_v2.get("info", {}).get("version", "1.0.0")
-    source = re.sub(r'version=".*?"', f'version="{new_version}"', source)
+    source = re.sub(r'version="[^"]+"', f'version="{new_version}"', source)
     source = re.sub(r'Specification Version: .*', f'Specification Version: {new_version}', source)
 
-    Path(service_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(service_path).write_text(source, encoding="utf-8")
+    # ── 5. Saving ──
+    # validate using AST
+    try:
+        ast.parse(source)
+    except SyntaxError as e:
+        print(f"\n[CRITICAL ERROR] Generated code contains a syntax error: {e}")
+        print("[CRITICAL ERROR] The file was not updated to prevent breaking the service.")
+        return
+
+    if dry_run:
+        print(
+            f"\n[DRY RUN] Successful. "
+            f"The file {service_path} would be updated without syntax errors."
+        )
+        return
+
+    service_file = Path(service_path)
+    service_file.parent.mkdir(parents=True, exist_ok=True)
+
+    # create a backup if the file already exists
+    if service_file.exists():
+        backup_path = f"{service_path}.bak"
+        shutil.copy(service_path, backup_path)
+        print(f"[UPDATER] Backup created: {backup_path}")
+
+    service_file.write_text(source, encoding="utf-8")
+
     print(f"\n[UPDATER] File updated: {service_path}")
+
     if user_logic:
         print(f"[UPDATER] User logic saved in {len(user_logic)} blocks")

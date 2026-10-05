@@ -6,7 +6,8 @@ classifying all detected changes.
 
 
 from __future__ import annotations
-import yaml
+
+import yaml, re, jsonref
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -58,10 +59,11 @@ class ApiChange:
 # ─────────────────────────────────────────────
 
 def load_spec(filepath: str) -> dict:
-    """Loads the OpenAPI specification YAML file."""
+    """Loads the OpenAPI specification YAML file and resolves all $ref."""
     with open(filepath, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        raw_spec = yaml.safe_load(f)
 
+    return jsonref.replace_refs(raw_spec)
 
 # ─────────────────────────────────────────────
 # Parameter comparison
@@ -255,55 +257,97 @@ def diff_paths(
     paths_v1: dict,
     paths_v2: dict,
 ) -> list[ApiChange]:
-    """Порівняння paths between versions."""
+    """Compare API paths between two specification versions."""
     changes: list[ApiChange] = []
-    HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 
-    # deleted paths → breaking
-    for path, path_item in paths_v1.items():
-        if path not in paths_v2:
+    http_methods = {
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "head",
+        "options",
+    }
+
+    def normalize_path(path: str) -> str:
+        """Normalize path parameters to compare equivalent paths."""
+        return re.sub(r"\{[^}]+\}", "{}", path)
+
+    # Map normalized paths to their original path and path item.
+    normalized_v1 = {
+        normalize_path(path): (path, path_item)
+        for path, path_item in paths_v1.items()
+    }
+
+    normalized_v2 = {
+        normalize_path(path): (path, path_item)
+        for path, path_item in paths_v2.items()
+    }
+
+    # Detect removed endpoints.
+    for normalized_path, (path, path_item) in normalized_v1.items():
+        if normalized_path not in normalized_v2:
             for method in path_item:
-                if method in HTTP_METHODS:
-                    changes.append(ApiChange(
-                        kind=ChangeKind.BREAKING,
-                        operation=Operation.REMOVE,
-                        target=ChangeTarget.ENDPOINT,
-                        path=path,
-                        method=method.upper(),
-                        description="Endpoint deleted",
-                    ))
+                if method in http_methods:
+                    changes.append(
+                        ApiChange(
+                            kind=ChangeKind.BREAKING,
+                            operation=Operation.REMOVE,
+                            target=ChangeTarget.ENDPOINT,
+                            path=path,
+                            method=method.upper(),
+                            description="Endpoint deleted",
+                        )
+                    )
 
-    # new and changed paths
-    for path, path_item_v2 in paths_v2.items():
-        path_item_v1 = paths_v1.get(path, {})
+    # Detect new endpoints and parameter changes.
+    for normalized_path, (path_v2, path_item_v2) in normalized_v2.items():
+        if normalized_path not in normalized_v1:
+            # The entire path is new.
+            for method in path_item_v2:
+                if method in http_methods:
+                    changes.append(
+                        ApiChange(
+                            kind=ChangeKind.NON_BREAKING,
+                            operation=Operation.ADD,
+                            target=ChangeTarget.ENDPOINT,
+                            path=path_v2,
+                            method=method.upper(),
+                            description="New endpoint (new path)",
+                        )
+                    )
+            continue
+
+        # The path already exists, even if a parameter name changed.
+        _, path_item_v1 = normalized_v1[normalized_path]
 
         for method, operation_v2 in path_item_v2.items():
-            if method not in HTTP_METHODS:
+            if method not in http_methods:
                 continue
 
             operation_v1 = path_item_v1.get(method)
 
             if operation_v1 is None:
-                # new method on a new or existing path
-                changes.append(ApiChange(
-                    kind=ChangeKind.NON_BREAKING,
-                    operation=Operation.ADD,
-                    target=ChangeTarget.ENDPOINT,
-                    path=path,
-                    method=method.upper(),
-                    description=(
-                        "New endpoint on an existing path"
-                        if path in paths_v1
-                        else "New endpoint (new path)"
-                    ),
-                ))
-            else:
-                # param comparison
-                changes += diff_parameters(
-                    path, method.upper(),
-                    operation_v1.get("parameters"),
-                    operation_v2.get("parameters"),
+                changes.append(
+                    ApiChange(
+                        kind=ChangeKind.NON_BREAKING,
+                        operation=Operation.ADD,
+                        target=ChangeTarget.ENDPOINT,
+                        path=path_v2,
+                        method=method.upper(),
+                        description="New endpoint on an existing path",
+                    )
                 )
+                continue
+
+            # Compare parameters for an existing endpoint.
+            changes += diff_parameters(
+                path_v2,
+                method.upper(),
+                operation_v1.get("parameters"),
+                operation_v2.get("parameters"),
+            )
 
     return changes
 

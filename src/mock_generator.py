@@ -6,6 +6,9 @@ leaving specially marked areas for user logic.
 """
 
 from __future__ import annotations
+
+import ast
+
 import yaml
 from pathlib import Path
 
@@ -130,15 +133,15 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
             mock_resp  = _generate_mock_response(operation, method)
 
             # function parameters from path parameters
+            # TODO: check resolusion
             raw_params = operation.get("parameters", [])
             py_params_list = []
 
-            # TODO: check resolusion
             for p in raw_params:
-                if "$ref" in p:
-                    ref_name = p["$ref"].split("/")[-1]
-                    py_params_list.append(f"{ref_name}: Any")
-                elif p.get("in") == "path":
+                # if "$ref" in p:
+                #     ref_name = p["$ref"].split("/")[-1]
+                #     py_params_list.append(f"{ref_name}: Any")
+                if p.get("in") == "path":
                     # standard param
                     py_params_list.append(f"{p['name']}: {_openapi_type_to_python(p)}")
 
@@ -147,12 +150,13 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
                 py_params = ", " + py_params
 
             return_type = "Response" if status == 204 else "Any"
+            safe_path = path.replace('"', r'\"')
 
             lines += [
-                f'@{decorator}("{path}", status_code={status})',
+                f'@{decorator}("{safe_path}", status_code={status})',
                 f"async def {func_name}({py_params.lstrip(', ')}) -> {return_type}:",
                 f'    """',
-                f'    {safe_summary or path + " " + method.upper()}',
+                f'    {safe_summary or safe_path + " " + method.upper()}',
                 f'    Auto-generated from the OpenAPI specification.',
                 f'    """',
                 f"    # USER_LOGIC_START:{func_name}",
@@ -173,8 +177,17 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
         "",
     ]
 
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(output_path).write_text("\n".join(lines), encoding="utf-8")
+    source = "\n".join(lines)
+    try:
+        ast.parse(source)
+    except SyntaxError as e:
+        print(f"\n[CRITICAL ERROR] Generated code contains a syntax error: {e}")
+        print("[CRITICAL ERROR] The file was not updated to prevent breaking the service.")
+        return
+
+    output_file = Path(output_path)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    output_file.write_text(source, encoding="utf-8")
     print(f"[GENERATOR] Mock service generated: {output_path}")
     print(f"[GENERATOR] Number of endpoints: {_count_endpoints(paths)}")
 
