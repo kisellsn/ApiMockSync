@@ -320,7 +320,21 @@ def diff_paths(
             continue
 
         # The path already exists, even if a parameter name changed.
-        _, path_item_v1 = normalized_v1[normalized_path]
+        path_v1, path_item_v1 = normalized_v1[normalized_path]
+
+        # same route, different parameter names: not ADD/REMOVE, but not silent
+        if path_v1 != path_v2:
+            for method in path_item_v2:
+                if method in http_methods and method in path_item_v1:
+                    changes.append(ApiChange(
+                        kind=ChangeKind.NON_BREAKING,
+                        operation=Operation.MODIFY,
+                        target=ChangeTarget.ENDPOINT,
+                        path=path_v2,
+                        method=method.upper(),
+                        description=f"Path template renamed: {path_v1} → {path_v2}",
+                        details={"old_path": path_v1},
+                    ))
 
         for method, operation_v2 in path_item_v2.items():
             if method not in http_methods:

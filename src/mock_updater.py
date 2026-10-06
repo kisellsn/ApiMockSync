@@ -10,6 +10,7 @@ Uses the LibCST lib for precise code modification:
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shutil
 
@@ -30,48 +31,86 @@ from src.mock_generator import (
 # Extracting preserved user logic
 # ─────────────────────────────────────────
 
+class MarkerError(ValueError):
+    """USER_LOGIC markers are damaged (unclosed, nested or mismatched)."""
+
+
 def extract_user_logic(source_code: str) -> dict[str, list[str]]:
     """
     Finds blocks between USER_LOGIC_START:<func_name> and USER_LOGIC_END:<func_name>
-    markers in the source code and returns them as a dictionary: {func_name: [code_lines]}.
+    markers and returns {func_name: [code_lines]}.
+    Raises MarkerError if the markers are damaged, so logic is never lost silently.
     """
     user_logic: dict[str, list[str]] = {}
-    lines = source_code.splitlines()
     current_func: str | None = None
     buffer: list[str] = []
-
     default_placeholders = set(DEFAULT_USER_LOGIC_COMMENTS)
 
-    for line in lines:
+    for n, line in enumerate(source_code.splitlines(), start=1):
         start_match = re.search(r"USER_LOGIC_START:(\w+)", line)
         end_match   = re.search(r"USER_LOGIC_END:(\w+)", line)
 
         if start_match:
+            if current_func is not None:
+                raise MarkerError(
+                    f"line {n}: START '{start_match.group(1)}' inside "
+                    f"unclosed block '{current_func}'")
             current_func = start_match.group(1)
             buffer = [line]
-        elif end_match and current_func:
-            if end_match.group(1) == current_func:
-                buffer.append(line)
-
-                inner_lines = buffer[1:-1]
-                has_custom_logic = False
-
-                for inner_line in inner_lines:
-                    stripped = inner_line.strip()
-                    if stripped and stripped not in default_placeholders:
-                        has_custom_logic = True
-                        break
-
-                # save if custom logic
-                if has_custom_logic:
-                    user_logic[current_func] = buffer
-
-                current_func = None
-                buffer = []
+        elif end_match:
+            if current_func is None:
+                raise MarkerError(f"line {n}: END '{end_match.group(1)}' without START")
+            if end_match.group(1) != current_func:
+                raise MarkerError(
+                    f"line {n}: END '{end_match.group(1)}' does not match "
+                    f"START '{current_func}'")
+            buffer.append(line)
+            if any(l.strip() and l.strip() not in default_placeholders
+                   for l in buffer[1:-1]):
+                user_logic[current_func] = buffer
+            current_func, buffer = None, []
         elif current_func is not None:
             buffer.append(line)
 
+    if current_func is not None:
+        raise MarkerError(f"block '{current_func}' is not closed")
     return user_logic
+
+
+# ─────────────────────────────────────────
+# Orphaned logic storage (sidecar JSON, never parsed as code)
+# ─────────────────────────────────────────
+
+def _orphans_path(service_path: str) -> Path:
+    p = Path(service_path)
+    return p.with_name(p.stem + ".orphans.json")
+
+
+def load_orphans(service_path: str) -> dict[str, list[str]]:
+    path = _orphans_path(service_path)
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_orphans(service_path: str, orphans: dict[str, list[str]]) -> None:
+    path = _orphans_path(service_path)
+    if orphans:
+        path.write_text(json.dumps(orphans, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+    elif path.exists():
+        path.unlink()
+
+
+def _bump_version(source: str, version: str) -> str:
+    """Updates the version ONLY in the generated header, never in user code."""
+    version = str(version).replace('"', "'")
+    head, sep, tail = source.partition("\n@app.")
+    head = re.sub(r'^(\s*version=)"[^"]*"',
+                  lambda m: f'{m.group(1)}"{version}"', head, flags=re.M)
+    head = re.sub(r'^Specification Version: .*$',
+                  lambda m: f"Specification Version: {version}", head, flags=re.M)
+    return head + sep + tail
 
 
 # ─────────────────────────────────────────
@@ -187,6 +226,7 @@ def update_mock_service(
 
     # ── 1. Saving logic ──
     user_logic = extract_user_logic(source)
+    orphans = load_orphans(service_path)
     print(f"\n[UPDATER] Found saved logic blocks: {len(user_logic)}")
     for name in user_logic:
         print(f"          ✓ {name}")
@@ -209,6 +249,12 @@ def update_mock_service(
     print(f"\n[UPDATER] Update operations:")
     print(f"          Remove handlers: {len(to_remove)}")
     print(f"          Add handlers:    {len(to_add)}")
+    # archive logic of handlers that are about to be removed
+    orphans_before = dict(orphans)
+    for name in sorted(to_remove & user_logic.keys()):
+        orphans[name] = user_logic[name]
+        print(f"[UPDATER] Logic of removed handler archived: {name}")
+
     # ── 3. Removal via CST ──
     if to_remove:
         tree    = cst.parse_module(source)
@@ -218,9 +264,10 @@ def update_mock_service(
         print(f"\n[UPDATER] Removed functions: {remover.removed}")
 
     # ── 4. Adding new handlers ──
+    new_code_blocks: list[str] = []
+    restorable = {**orphans, **user_logic}
     if to_add:
         paths_v2 = spec_v2.get("paths", {})
-        new_code_blocks: list[str] = []
 
         for change in to_add:
             path      = change.path
@@ -232,11 +279,14 @@ def update_mock_service(
                 continue
 
             operation = paths_v2.get(path, {}).get(method, {})
-            block = _build_new_handler(path, method, operation, user_logic)
+            block = _build_new_handler(path, method, operation, restorable)
             new_code_blocks.append(block)
+            if orphans.pop(func_name, None) is not None:
+                print(f"[UPDATER] Archived logic restored: {func_name}")
             print(f"[UPDATER] Added handler: {func_name}")
 
-        # insert before the entry point
+    # insert before the entry point (only if there is something to insert)
+    if new_code_blocks:
         insert_marker = 'if __name__ == "__main__":'
         if insert_marker in source:
             source = source.replace(
@@ -246,26 +296,17 @@ def update_mock_service(
         else:
             source += "\n" + "\n".join(new_code_blocks)
 
-    orphan_logic_blocks = []
-    for func_name, lines in user_logic.items():
-        if func_name in to_remove:
-            orphan_logic_blocks.append(f"# ORPHANED LOGIC: {func_name}\n" + "\n".join(f"# {line}" for line in lines))
-
-    if orphan_logic_blocks:
-        source += "\n\n# --- SAVED ORPHANED LOGIC ---\n" + "\n\n".join(orphan_logic_blocks) + "\n"
-
     new_version = spec_v2.get("info", {}).get("version", "1.0.0")
-    source = re.sub(r'version="[^"]+"', f'version="{new_version}"', source)
-    source = re.sub(r'Specification Version: .*', f'Specification Version: {new_version}', source)
+    source = _bump_version(source, new_version)
 
     # ── 5. Saving ──
     # validate using AST
     try:
         ast.parse(source)
     except SyntaxError as e:
-        print(f"\n[CRITICAL ERROR] Generated code contains a syntax error: {e}")
-        print("[CRITICAL ERROR] The file was not updated to prevent breaking the service.")
-        return
+        raise RuntimeError(
+            f"Updated code has a syntax error ({e}); file left unchanged"
+        ) from e
 
     if dry_run:
         print(
@@ -284,6 +325,8 @@ def update_mock_service(
         print(f"[UPDATER] Backup created: {backup_path}")
 
     service_file.write_text(source, encoding="utf-8")
+    if orphans != orphans_before:
+        save_orphans(service_path, orphans)
 
     print(f"\n[UPDATER] File updated: {service_path}")
 

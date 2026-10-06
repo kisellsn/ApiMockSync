@@ -9,11 +9,25 @@ Usage:
 """
 
 import argparse
-from src.diff_analyzer import load_spec, analyze, print_report
+import json
+import sys
+from src.diff_analyzer import load_spec, analyze, print_report, ChangeKind
 from src.mock_generator import generate_mock_service
-from src.mock_updater import update_mock_service
+from src.mock_updater import update_mock_service, MarkerError
 
 OUTPUT_FILE = "../output/mock_service.py"
+
+
+def _change_to_dict(c) -> dict:
+    return {
+        "kind": c.kind.value,
+        "operation": c.operation.value,
+        "target": c.target.value,
+        "method": c.method,
+        "path": c.path,
+        "description": c.description,
+        "details": c.details,
+    }
 
 
 def cmd_diff(args) -> None:
@@ -21,7 +35,16 @@ def cmd_diff(args) -> None:
     v1 = load_spec(args.old)
     v2 = load_spec(args.new)
     changes = analyze(v1, v2)
-    print_report(changes)
+
+    if args.format == "json":
+        print(json.dumps([_change_to_dict(c) for c in changes],
+                         ensure_ascii=False, indent=2))
+    else:
+        print_report(changes)
+
+    # exit code 1 lets CI fail the build on breaking API changes
+    if args.fail_on_breaking and any(c.kind == ChangeKind.BREAKING for c in changes):
+        sys.exit(1)
 
 
 def cmd_generate(args) -> None:
@@ -61,6 +84,10 @@ def main() -> None:
     p_diff = subparsers.add_parser("diff", help="Show differences between specifications")
     p_diff.add_argument("--old", required=True, help="Path to v1 specification")
     p_diff.add_argument("--new", required=True, help="Path to v2 specification")
+    p_diff.add_argument("--format", choices=["text", "json"], default="text",
+                        help="Report format")
+    p_diff.add_argument("--fail-on-breaking", action="store_true",
+                        help="Exit with code 1 if breaking changes are found")
 
     # generate
     p_gen = subparsers.add_parser("generate", help="Generate a mock service")
@@ -76,14 +103,18 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if args.command == "diff":
-        cmd_diff(args)
-    elif args.command == "generate":
-        cmd_generate(args)
-    elif args.command == "update":
-        cmd_update(args)
-    else:
-        parser.print_help()
+    try:
+        if args.command == "diff":
+            cmd_diff(args)
+        elif args.command == "generate":
+            cmd_generate(args)
+        elif args.command == "update":
+            cmd_update(args)
+        else:
+            parser.print_help()
+    except (MarkerError, RuntimeError, ValueError, FileNotFoundError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

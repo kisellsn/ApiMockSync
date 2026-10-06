@@ -111,7 +111,11 @@ def test_path_normalization_avoids_false_diffs():
         if change.target.value == "ENDPOINT"
     ]
 
-    assert len(endpoint_changes) == 0
+    # no false ADD/REMOVE, but the rename is reported (not silent)
+    assert all(c.operation == Operation.MODIFY for c in endpoint_changes)
+    assert len(endpoint_changes) == 1
+    assert endpoint_changes[0].kind == ChangeKind.NON_BREAKING
+    assert endpoint_changes[0].details["old_path"] == "/users/{id}"
 
     parameter_changes = [
         change for change in changes

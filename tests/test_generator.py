@@ -1,4 +1,6 @@
 import ast
+
+import pytest
 from src.diff_analyzer import load_spec
 from src.mock_generator import _path_to_func_name, generate_mock_service
 
@@ -90,3 +92,18 @@ def test_generate_mock_service_escapes_summary_quotes(tmp_path):
 
     # Generated source must remain valid Python.
     ast.parse(content)
+
+
+@pytest.mark.parametrize("path", ["/users.json", "/v1/users:search", "/a b"])
+def test_exotic_paths_give_valid_names(tmp_path, path):
+    name = _path_to_func_name(path, "get")
+    assert name.isidentifier()
+    out = tmp_path / "svc.py"
+    generate_mock_service({"paths": {path: {"get": {}}}}, str(out))
+    ast.parse(out.read_text(encoding="utf-8"))
+
+
+def test_name_collision_raises(tmp_path):
+    spec = {"paths": {"/a/{id}": {"get": {}}, "/a/by_id": {"get": {}}}}
+    with pytest.raises(ValueError):
+        generate_mock_service(spec, str(tmp_path / "svc.py"))

@@ -8,6 +8,7 @@ leaving specially marked areas for user logic.
 from __future__ import annotations
 
 import ast
+import re
 
 import yaml
 from pathlib import Path
@@ -44,14 +45,12 @@ HTTP_METHODS = set(METHOD_TO_DECORATOR.keys())
 
 def _path_to_func_name(path: str, method: str) -> str:
     """
-    Transforms a path and method into a Python function name.
-    Example: /users/{user_id} GET → get_users_user_id
+    Transforms a path and method into a valid Python function name.
+    Example: /users/{user_id} GET → get_users_by_user_id
     """
     clean = path.replace("{", "by_").replace("}", "")
-    clean = clean.replace("-", "_")
-    parts = [p for p in clean.split("/") if p]
-    name  = "_".join(parts) if parts else "root"
-    return f"{method.lower()}_{name}"
+    clean = re.sub(r"[^0-9A-Za-z_]+", "_", clean).strip("_")
+    return f"{method.lower()}_{clean or 'root'}"
 
 
 def _generate_mock_response(operation: dict, method: str) -> str:
@@ -95,6 +94,7 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
     paths   = spec.get("paths", {})
 
     lines: list[str] = []
+    seen_names: dict[str, str] = {}
 
     # ── File title ──
     lines += [
@@ -126,6 +126,12 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
                 continue
 
             func_name  = _path_to_func_name(path, method)
+            if func_name in seen_names:
+                raise ValueError(
+                    f"Handler name collision: '{func_name}' for "
+                    f"'{method.upper()} {path}' and '{seen_names[func_name]}'"
+                )
+            seen_names[func_name] = f"{method.upper()} {path}"
             decorator  = METHOD_TO_DECORATOR[method]
             status     = DEFAULT_STATUS.get(method, 200)
             summary    = operation.get("summary", "")
@@ -181,9 +187,9 @@ def generate_mock_service(spec: dict, output_path: str) -> None:
     try:
         ast.parse(source)
     except SyntaxError as e:
-        print(f"\n[CRITICAL ERROR] Generated code contains a syntax error: {e}")
-        print("[CRITICAL ERROR] The file was not updated to prevent breaking the service.")
-        return
+        raise RuntimeError(
+            f"Generated code contains a syntax error ({e}); file was not written"
+        ) from e
 
     output_file = Path(output_path)
     output_file.parent.mkdir(parents=True, exist_ok=True)
