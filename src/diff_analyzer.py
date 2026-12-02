@@ -63,6 +63,11 @@ def load_spec(filepath: str) -> dict:
     with open(filepath, encoding="utf-8") as f:
         raw_spec = yaml.safe_load(f)
 
+    if not isinstance(raw_spec, dict) or "paths" not in raw_spec:
+        raise ValueError(
+            f"'{filepath}' is not an OpenAPI specification: "
+            f"the 'paths' section is missing"
+        )
     return jsonref.replace_refs(raw_spec)
 
 # ─────────────────────────────────────────────
@@ -105,7 +110,7 @@ def diff_parameters(
             required = param.get("required", False)
             changes.append(ApiChange(
                 kind=ChangeKind.BREAKING if required else ChangeKind.NON_BREAKING,
-                operation=Operation.MODIFY,   # parameter = change (not a new endpoint)
+                operation=Operation.ADD,
                 target=ChangeTarget.PARAMETER,
                 path=path,
                 method=method,

@@ -113,7 +113,7 @@ def test_update_archives_removed_endpoint_logic(tmp_path):
     assert any('return "valuable code"' in l for l in orphans["get_old"])
 
 
-def test_update_ignores_parameter_changes(tmp_path):
+def test_update_with_empty_spec_operation_keeps_handler(tmp_path):
     initial_code = dedent("""
         from fastapi import FastAPI
 
@@ -150,7 +150,7 @@ def test_update_ignores_parameter_changes(tmp_path):
 
     content = output_file.read_text()
 
-    assert "async def get_users():" in content
+    assert "async def get_users(" in content
 
 
 # ───────── regression tests for the invariants of the method ─────────

@@ -1,0 +1,15 @@
+# Example test environment: the application under test talks to the mock
+# instead of the real external service. Start with `docker compose up --build`.
+services:
+  mock-api:
+    build: ./mock                 # folder with mock_service.py and the generated Dockerfile
+    ports:
+      - "8000:8000"
+
+  app:
+    build: ../../../../../Downloads/code 2/examples                      # the application under test
+    environment:
+      EXTERNAL_API_URL: http://mock-api:8000
+    depends_on:
+      mock-api:
+        condition: service_healthy   # wait until the HEALTHCHECK of the mock passes

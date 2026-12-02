@@ -1,4 +1,4 @@
-from src.diff_analyzer import (diff_paths, diff_schemas, diff_parameters, load_spec,
+from src.diff_analyzer import (analyze, diff_paths, diff_schemas, diff_parameters, load_spec,
                                ChangeKind, Operation, ChangeTarget, ApiChange)
 
 
@@ -166,3 +166,12 @@ def test_jsonref_resolves_schema_references(tmp_path):
     assert "$ref" not in resolved_schema
     assert resolved_schema["type"] == "object"
     assert "id" in resolved_schema["properties"]
+
+
+def test_removed_method_on_existing_path_is_breaking():
+    v1 = {"paths": {"/u": {"get": {}, "delete": {}}}}
+    v2 = {"paths": {"/u": {"get": {}}}}
+    [c] = analyze(v1, v2)
+    assert (c.kind, c.operation, c.target) == (
+        ChangeKind.BREAKING, Operation.REMOVE, ChangeTarget.ENDPOINT)
+    assert c.method == "DELETE" and c.path == "/u"
