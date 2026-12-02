@@ -1,14 +1,4 @@
-"""
-JSON Schema (OpenAPI) helpers for the generator:
-
-- `sample_value`      builds an example value from a schema (mock responses);
-- `ModelRegistry`     turns request-body schemas into Pydantic model classes,
-                      so FastAPI validates incoming bodies;
-- `body_annotation`   the annotation of the `body` parameter of a handler.
-
-allOf is merged into one schema, oneOf/anyOf become a Union (models) or the
-first variant (samples). Recursion through $ref is cut by a reference stack.
-"""
+#json schema helpers for the generator
 
 from __future__ import annotations
 
@@ -18,11 +8,11 @@ import keyword
 import pprint
 import re
 
-from src.diff_analyzer import _ref_of, flatten_schema
+from src.diff_analyzer import Direction, flatten_schema, ref_name, ref_of
 
-MAX_SAMPLE_DEPTH = 3
-MAX_SAMPLE_PROPS = 20
-HARD_SAMPLE_DEPTH = 8
+MAX_SAMPLE_DEPTH = 3       # depth limit for optional props
+MAX_SAMPLE_PROPS = 20      # max number of optional props per object
+HARD_SAMPLE_DEPTH = 8      # depth limit for required props
 
 _STRING_FORMATS = {
     "date-time": "2026-01-01T12:00:00Z",
@@ -42,13 +32,12 @@ _STRING_FORMATS = {
 
 
 def json_safe(value):
-    """Spec values (YAML may give dates, jsonref gives proxies) -> plain JSON values."""
     return json.loads(json.dumps(value, default=str))
 
 
 def _schema_type(s: dict):
     t = s.get("type")
-    if isinstance(t, list):                       # OpenAPI 3.1: ["string", "null"]
+    if isinstance(t, list):
         t = next((x for x in t if x != "null"), None)
     if t is None:
         if "properties" in s or "additionalProperties" in s:
@@ -63,19 +52,16 @@ def _nullable(s: dict) -> bool:
     return bool(s.get("nullable")) or (isinstance(t, list) and "null" in t)
 
 
-# ─────────────────────────────────────────
-# Example values for mock responses
-# ─────────────────────────────────────────
+# --------- Examples for mock responses
 
 def sample_value(schema, depth: int = 0, stack: tuple = ()):
-    """An example value that conforms to the schema (as far as type, format and enum go)."""
     if not isinstance(schema, dict):
         return None
-    ref = _ref_of(schema)
+    ref = ref_of(schema)
     if ref:
-        if ref in stack:                          # recursive schema: stop here
+        if ref in stack:                          # recursive schema
             return None
-        stack = stack + (ref,)
+        stack = (*stack, ref)
     s = flatten_schema(schema)
     for key in ("example", "default", "const"):
         if key in s and s[key] is not None:
@@ -90,8 +76,6 @@ def sample_value(schema, depth: int = 0, stack: tuple = ()):
 
     t = _schema_type(s)
     if t == "object":
-        # optional properties: up to MAX_SAMPLE_PROPS and MAX_SAMPLE_DEPTH levels;
-        # required ones always, so the example still matches the schema
         required = set(s.get("required") or [])
         if depth >= HARD_SAMPLE_DEPTH:
             return {}
@@ -129,23 +113,17 @@ def sample_value(schema, depth: int = 0, stack: tuple = ()):
 
 
 def python_literal(value, indent: int) -> str:
-    """Source text of a value; continuation lines are indented to `indent` columns."""
     text = pprint.pformat(value, width=88, sort_dicts=False)
     return text.replace("\n", "\n" + " " * indent)
 
 
-# ─────────────────────────────────────────
-# Names
-# ─────────────────────────────────────────
+# --------- Names
 
 def camel(text: str) -> str:
+    """user-create -> UserCreate"""
     parts = [p for p in re.split(r"[^0-9A-Za-z]+", str(text)) if p]
     name = "".join(p[:1].upper() + p[1:] for p in parts) or "Schema"
     return ("M" + name) if name[0].isdigit() else name
-
-
-def model_name_for_ref(ref: str) -> str:
-    return camel(ref.rsplit("/", 1)[-1]) + "Model"
 
 
 def body_model_name(func_name: str) -> str:
@@ -158,6 +136,7 @@ _RESERVED_FIELDS = {"model_config", "model_fields", "schema", "json", "dict", "c
 
 
 def field_name(prop: str) -> str:
+    """property name to a valid python field name (photo-url -> photo_url)"""
     name = re.sub(r"[^0-9A-Za-z_]", "_", str(prop)).lstrip("_") or "field"
     if name[0].isdigit():
         name = "f_" + name
@@ -166,9 +145,7 @@ def field_name(prop: str) -> str:
     return name
 
 
-# ─────────────────────────────────────────
-# Pydantic models for request bodies
-# ─────────────────────────────────────────
+# --------- Pydantic models
 
 def _is_object_like(s: dict) -> bool:
     s = flatten_schema(s)
@@ -176,36 +153,30 @@ def _is_object_like(s: dict) -> bool:
 
 
 class ModelRegistry:
-    """
-    Collects model classes needed by request bodies (mode "request") or by
-    responses (mode "response"); renders them in order. The modes differ in
-    names (PetModel / PetResponseModel) and in readOnly / writeOnly fields:
-    a client does not send readOnly fields, a server does not return writeOnly ones.
-    """
+    """responses: writeOnly fields optional, class names end with ResponseModel"""
 
-    def __init__(self, mode: str = "request") -> None:
-        self.mode = mode
+    def __init__(self, direction: Direction = Direction.REQUEST) -> None:
+        self.direction = direction
         self.classes: dict[str, str] = {}      # name -> source
         self._building: set[str] = set()
 
     def _ref_name(self, ref: str) -> str:
-        name = model_name_for_ref(ref)
-        return name if self.mode == "request" else name[:-5] + "ResponseModel"
+        suffix = "ResponseModel" if self.direction is Direction.RESPONSE else "Model"
+        return camel(ref_name(ref)) + suffix
 
-    # type expression of a schema; registers model classes on the way
     def type_expr(self, schema, hint: str, stack: tuple = ()) -> str:
         if not isinstance(schema, dict):
             return "Any"
-        ref = _ref_of(schema)
+        ref = ref_of(schema)
         if ref and _is_object_like(schema):
             name = self._ref_name(ref)
             if ref not in stack:
-                self.need(name, schema, stack + (ref,))
+                self.need(name, schema, (*stack, ref))
             return name
         if ref:
             if ref in stack:
                 return "Any"
-            stack = stack + (ref,)
+            stack = (*stack, ref)
         s = flatten_schema(schema)
         expr = self._plain_expr(s, hint, stack)
         return f"{expr} | None" if _nullable(s) and expr != "Any" else expr
@@ -261,8 +232,7 @@ class ModelRegistry:
                 fname += "_"
             used.add(fname)
             ann = self.type_expr(sub, base + camel(prop), stack)
-            # readOnly fields are set by the server, a client does not send them
-            skip_flag = "readOnly" if self.mode == "request" else "writeOnly"
+            skip_flag = "writeOnly" if self.direction is Direction.RESPONSE else "readOnly"
             req = prop in required and not (isinstance(sub, dict) and sub.get(skip_flag))
             alias = f"alias={json.dumps(str(prop), ensure_ascii=False)}" if fname != prop else ""
             if req:
@@ -284,15 +254,12 @@ class ModelRegistry:
         return body + "\n\n\n" + rebuild + "\n"
 
 
-# ─────────────────────────────────────────
-# The `body` parameter of a handler
-# ─────────────────────────────────────────
+# --------- The 'body' parameter of a handler
 
 JSON_MIME = re.compile(r"^application/(.+\+)?json$|^\*/\*$")
 
 
 def json_body_schema(operation: dict):
-    """(schema, required) of a JSON request body, or None."""
     rb = (operation or {}).get("requestBody")
     if not isinstance(rb, dict):
         return None
@@ -303,15 +270,12 @@ def json_body_schema(operation: dict):
 
 
 def _canon(expr: str) -> str:
-    """The same text `ast.unparse` gives, so the verifier compares like with like."""
+    """ast.unparse format (for verifier)"""
     return ast.unparse(ast.parse(expr, mode="eval"))
 
 
 def body_annotation(func_name: str, operation: dict, registry: ModelRegistry | None = None):
-    """
-    (annotation, required) of the `body` parameter, or None when the operation
-    has no JSON body FastAPI can validate as a body (e.g. a bare string).
-    """
+    """return (annotation, required) of the 'body' param"""
     found = json_body_schema(operation)
     if found is None:
         return None
@@ -333,7 +297,7 @@ def body_annotation(func_name: str, operation: dict, registry: ModelRegistry | N
 
 
 def response_annotation(func_name: str, schema, registry: ModelRegistry):
-    """Annotation that validates a response body, or None when there is nothing to check."""
+    """annotation to check a response"""
     if not isinstance(schema, dict):
         return None
     expr = registry.type_expr(schema, camel(func_name) + "ResponseModel")

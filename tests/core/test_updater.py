@@ -61,7 +61,7 @@ def test_update_preserves_user_logic_and_is_idempotent(tmp_path):
 def test_extract_user_logic_ignores_default_placeholder():
     source_code = dedent("""
         # USER_LOGIC_START:get_users
-        # Custom request handling logic can be implemented here.
+        # your code here: this block is kept when the spec changes
         # USER_LOGIC_END:get_users
 
         # USER_LOGIC_START:post_users
@@ -153,7 +153,7 @@ def test_update_with_empty_spec_operation_keeps_handler(tmp_path):
     assert "async def get_users(" in content
 
 
-# ───────── regression tests for the invariants of the method ─────────
+# regression tests for the invariants of the method
 
 SERVICE = dedent("""
     \"\"\"

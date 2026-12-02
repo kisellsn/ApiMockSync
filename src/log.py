@@ -1,9 +1,3 @@
-"""
-Logging of the tool. Messages go to the *current* sys.stdout (resolved at the
-moment of writing), so redirection and test capture keep working.
-`--quiet` on the command line leaves warnings and errors only.
-"""
-
 import logging
 import sys
 

@@ -37,7 +37,6 @@ def test_diff_parameters_make_required():
     assert changes[0].kind == ChangeKind.BREAKING
 
 def test_diff_parameters_remove_param():
-    """Перевірка, чи видалення параметра класифікується як BREAKING і стосується PARAMETER."""
     params_v1 = [{"name": "api_key", "required": False}]
     params_v2 = []
 
@@ -50,7 +49,6 @@ def test_diff_parameters_remove_param():
 
 
 def test_diff_schemas_add_schema():
-    """Перевірка додавання нової схеми."""
     schemas_v1 = {}
     schemas_v2 = {"User": {"type": "object", "properties": {"id": {"type": "integer"}}}}
 
@@ -63,7 +61,6 @@ def test_diff_schemas_add_schema():
 
 
 def test_diff_schemas_remove_field():
-    """Перевірка видалення поля зі схеми (має бути BREAKING)."""
     schemas_v1 = {"User": {"type": "object", "properties": {"name": {"type": "string"}}}}
     schemas_v2 = {"User": {"type": "object", "properties": {}}}
 
@@ -75,9 +72,6 @@ def test_diff_schemas_remove_field():
     assert changes[0].kind == ChangeKind.BREAKING
 
 def test_path_normalization_avoids_false_diffs():
-    """
-    Renaming a path parameter should not create a new or removed endpoint.
-    """
     paths_v1 = {
         "/users/{id}": {
             "get": {
@@ -126,9 +120,6 @@ def test_path_normalization_avoids_false_diffs():
 
 
 def test_jsonref_resolves_schema_references(tmp_path):
-    """
-    The specification loader should resolve JSON references into dictionaries.
-    """
     yaml_content = """
     openapi: 3.0.0
     info:

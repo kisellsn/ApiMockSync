@@ -1,0 +1,121 @@
+openapi: "3.0.3"
+info:
+  title: User Service API
+  version: "3.0.0"
+
+paths:
+  /users:
+    get:
+      summary: Get all users
+      operationId: get_users
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+    post:
+      summary: Create user
+      operationId: create_user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+      responses:
+        "201":
+          description: Created
+
+  /users/{id}:          # перейменування параметру шляху
+    get:
+      summary: Get user by ID
+      operationId: get_user_by_id
+      parameters:
+        - name: id          # перейменування параметру
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: User found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          description: Not found
+    delete:
+      summary: Delete user
+      operationId: delete_user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /products:
+    get:
+      summary: Get all products
+      operationId: get_products
+      responses:
+        "200":
+          description: List of products
+
+  /orders:                  # endpoint restored
+    get:
+      summary: Get all orders
+      operationId: get_orders
+      responses:
+        "200":
+          description: List of orders
+
+components:
+  schemas:
+    User:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - role
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          default: "user"
+
+    UserCreate:
+      type: object
+      required:
+        - name
+        - email
+      properties:
+        name:
+          type: string
+        email:
+          type: string

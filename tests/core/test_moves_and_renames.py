@@ -1,5 +1,3 @@
-"""Moved endpoints and renamed parameters: detection and adaptation of user logic."""
-
 import copy
 
 from src.diff_analyzer import (ChangeKind, ChangeTarget, Operation, analyze,
@@ -57,7 +55,7 @@ def test_moved_endpoint_is_one_modify_not_remove_and_add():
     moved = [c for c in changes if c.details.get("moved")]
     assert all(c.kind == ChangeKind.BREAKING for c in moved)
     assert {c.details["old_path"] for c in moved} == {"/orders", "/orders/{order_id}"}
-    # the path parameter is renamed positionally
+    # the path param is renamed positionally
     assert any(c.details.get("renamed_from") == "order_id"
                and c.details.get("renamed_to") == "purchase_id" for c in changes)
 
@@ -69,7 +67,6 @@ def test_move_detection_can_be_switched_off():
 
 
 def test_trivial_operations_are_not_paired():
-    # too few features: a removed and an added bare GET are not "the same operation"
     v1 = {"paths": {"/a": {"get": {"responses": {"200": {"description": "ok"}}}}}}
     v2 = {"paths": {"/b": {"get": {"responses": {"200": {"description": "ok"}}}}}}
     ops = {c.operation for c in analyze(v1, v2)}

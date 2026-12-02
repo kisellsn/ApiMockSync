@@ -2,7 +2,7 @@ import ast
 
 import pytest
 from src.diff_analyzer import load_spec
-from src.mock_generator import _path_to_func_name, generate_mock_service
+from src.mock_generator import handler_name, generate_mock_service
 
 
 def test_generate_mock_service_creates_file_and_endpoint(tmp_path):
@@ -30,10 +30,10 @@ def test_generate_mock_service_creates_file_and_endpoint(tmp_path):
     assert "# USER_LOGIC_START:get_ping" in content
 
 
-def test_path_to_func_name_handles_special_paths():
-    assert _path_to_func_name("/users/{user-id}", "GET") == "get_users_by_user_id"
-    assert _path_to_func_name("/user-profiles", "POST") == "post_user_profiles"
-    assert _path_to_func_name("/", "GET") == "get_root"
+def test_handler_name_handles_special_paths():
+    assert handler_name("/users/{user-id}", "GET") == "get_users_by_user_id"
+    assert handler_name("/user-profiles", "POST") == "post_user_profiles"
+    assert handler_name("/", "GET") == "get_root"
 
 
 def test_generate_mock_service_handles_ref_parameters(tmp_path):
@@ -90,13 +90,12 @@ def test_generate_mock_service_escapes_summary_quotes(tmp_path):
 
     content = output_file.read_text()
 
-    # Generated source must remain valid Python.
     ast.parse(content)
 
 
 @pytest.mark.parametrize("path", ["/users.json", "/v1/users:search", "/a b"])
 def test_exotic_paths_give_valid_names(tmp_path, path):
-    name = _path_to_func_name(path, "get")
+    name = handler_name(path, "get")
     assert name.isidentifier()
     out = tmp_path / "svc.py"
     generate_mock_service({"paths": {path: {"get": {}}}}, str(out))

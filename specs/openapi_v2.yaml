@@ -14,7 +14,7 @@ paths:
           required: false
           schema:
             type: integer
-        - name: role          # NON-BREAKING: new optional parameter
+        - name: role          # новий опц. парам (NON-BREAKING)
           in: query
           required: false
           schema:
@@ -60,7 +60,7 @@ paths:
                 $ref: "#/components/schemas/User"
         "404":
           description: Not found
-    delete:                   # NON-BREAKING: new method on existing path
+    delete:                   # новий матод існуючого шляху (NON-BREAKING)
       summary: Delete user
       operationId: delete_user
       parameters:
@@ -73,7 +73,7 @@ paths:
         "204":
           description: Deleted
 
-  /products:                  # NON-BREAKING: entirely new path
+  /products:                  # новий шлях (NON-BREAKING)
     get:
       summary: Get all products
       operationId: get_products
@@ -81,7 +81,7 @@ paths:
         "200":
           description: List of products
 
-  # /orders removed           # BREAKING: endpoint deleted
+  # /orders removed           # ендпоінт видалено (BREAKING)
 
 components:
   schemas:
@@ -91,7 +91,7 @@ components:
         - id
         - name
         - email
-        - role              # BREAKING: new required field
+        - role              # нове обов. поле (BREAKING)
       properties:
         id:
           type: integer
@@ -99,7 +99,7 @@ components:
           type: string
         email:
           type: string
-        role:               # NON-BREAKING as property, BREAKING as required
+        role:               # нова властивість (NON-BREAKING), але став обов. (BREAKING)
           type: string
           default: "user"
 
