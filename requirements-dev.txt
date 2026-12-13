@@ -1,7 +1,6 @@
 annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.14.0
--e git+ssh://git@github.com/kisellsn/ApiMockSync@d33dd13bbdc72e69d8605a8cab9942b49be7ba6e#egg=apimocksync
 click==8.4.1
 contourpy==1.4.0
 cycler==0.12.1
