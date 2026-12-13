@@ -17,5 +17,3 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Run Pytest
         run: pytest
-
-#        TODO
